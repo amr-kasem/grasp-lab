@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Grasp Lab · Live training farm</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f17;color:#edf4fa;font:14px/1.45 system-ui,sans-serif;--a:#91baff;--b:#50e4b5;--line:#263445;--sub:#a3b4c7;--bad:#ff9e91}
+main{max-width:1500px;margin:auto;padding:24px 3%}
+h1{margin:0;font-size:26px;letter-spacing:-1px}h2{margin:0 0 10px;font-size:15px}
+p,small,label{color:var(--sub)}p{margin:4px 0}
+select,input[type=number],button,a.btn{background:#182534;color:inherit;border:1px solid #36485b;padding:8px 14px;border-radius:8px;font:inherit;text-decoration:none;cursor:pointer}
+input[type=number]{width:84px}
+button:hover,a.btn:hover{filter:brightness(1.15)}button:disabled{opacity:.45;cursor:default}
+button.go{background:var(--b);color:#06231d;font-weight:700;border:0}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.side{background:#111c29;border:1px solid var(--line);border-radius:12px;padding:14px}.side.fixed{border-top:3px solid #91baff}.side.random{border-top:3px solid #50e4b5}.mrow{margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.card,aside>div,section{background:#111c29;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card canvas{width:100%;display:block}
+.cap{display:flex;justify-content:space-between;padding:7px 10px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--sub)}
+.cap b{color:#fff}
+.good{color:var(--b)!important}.bad{color:var(--bad)!important}.idle{color:#ffd166!important}
+.kv{display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.kv b{color:#fff}
+.kv:first-of-type{border-top:0}
+.bigbar{height:8px;border-radius:4px;background:#1c2b3b;margin:8px 0 2px;overflow:hidden}
+.bigbar i{display:block;height:100%;width:0;background:var(--b);transition:width .3s}
+.wrap{position:relative;line-height:0;width:150px}
+.wrap canvas{width:100%;image-rendering:pixelated;border-radius:6px;display:block}
+.wrap canvas+canvas{position:absolute;inset:0}
+.pol{display:flex;gap:10px}
+#chart{width:100%;display:block}
+section{margin-top:16px;padding:16px}
+table{width:100%;border-collapse:collapse;text-align:right}
+td,th{padding:7px 4px;border-top:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+#status{color:var(--b)}
+@media(max-width:1000px){.duo{grid-template-columns:1fr}}
+@media(max-width:600px){.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+<main>
+<h1>Grasp Lab · Live training farm</h1>
+<p>A real paired experiment, running now. Two models train side by side on identical scenes: one only ever sees the <b>fixed</b> look, the other sees <b>randomized</b> colours. Each learns only from lifted / not lifted, and the grippers show its sampled grasps in MuJoCo physics.</p>
+<div class="bar">
+  <label>Iterations <input type="number" id="iters" value="300" min="10" max="2000"></label>
+ <label>Speed <select id="pace"><option value="0">Fast (display skips ahead)</option><option value="3.4">Watch every iteration</option></select></label>
+ <button class="go" id="start">▶ Start new training</button>
+ <button id="stop" disabled>■ Stop</button>
+ <a class="btn" id="test" href="/test" hidden>Test the trained policies →</a>
+ <span id="status"></span>
+</div>
+<div class="duo">
+ <div class="side fixed"><h2>Fixed-look training <span id="st_fixed"></span></h2><div class="grid" id="grid_fixed"></div>
+  <div class="mrow"><div class="bigbar"><i id="prog_fixed"></i></div>
+   <div class="kv"><span>Iteration</span><b id="it_fixed">—</b></div><div class="kv"><span>Lifts (last 10)</span><b id="lift_fixed" class="good">—</b></div>
+   <div class="kv"><span>Idle</span><b id="idle_fixed" class="idle">—</b></div><div class="kv"><span>Grasp error</span><b id="err_fixed">—</b></div></div>
+  <div class="pol"><div class="wrap"><canvas id="cam_fixed" width="80" height="80"></canvas><canvas id="heat_fixed" width="80" height="80"></canvas></div><p style="font-size:12px">What this model attends to on the first scene (yellow = grasp probability).</p></div></div>
+ <div class="side random"><h2>Randomized training <span id="st_random"></span></h2><div class="grid" id="grid_random"></div>
+  <div class="mrow"><div class="bigbar"><i id="prog_random"></i></div>
+   <div class="kv"><span>Iteration</span><b id="it_random">—</b></div><div class="kv"><span>Lifts (last 10)</span><b id="lift_random" class="good">—</b></div>
+   <div class="kv"><span>Idle</span><b id="idle_random" class="idle">—</b></div><div class="kv"><span>Grasp error</span><b id="err_random">—</b></div></div>
+  <div class="pol"><div class="wrap"><canvas id="cam_random" width="80" height="80"></canvas><canvas id="heat_random" width="80" height="80"></canvas></div><p style="font-size:12px">Same scene geometry, randomized colours.</p></div></div>
+</div>
+<section><h2>Training curves</h2><canvas id="chart" width="1200" height="280"></canvas>
+ <p style="font-size:12px"><span style="color:#91baff">■</span> fixed-trained · <span style="color:#50e4b5">■</span> randomized-trained · solid = lift rate, dashed = idle rate. <span class="good">+1</span> lifted · <span class="bad">−0.5</span> missed · <span class="idle">−0.1</span> idle.</p></section>
+<section><h2>What we measure · lifts out of 40 unseen scenes · greedy policy <small id="evit"></small></h2>
+ <table><thead><tr><th>Test condition</th><th style="color:#91baff">Fixed-trained</th><th style="color:#50e4b5">Randomized-trained</th></tr></thead><tbody id="evals"></tbody></table></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const post=async(u,b)=>{const r=await fetch(u,{method:'POST',body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j};
+const MODELS=['fixed','random'];
+const cards={};
+for(const k of MODELS){cards[k]=[];
+ for(let i=0;i<6;i++){
+  const c=document.createElement('div');c.className='card';
+  c.innerHTML='<canvas width="520" height="340"></canvas><div class="cap"><b>Waiting</b><span>—</span></div>';
+  $('grid_'+k).append(c);cards[k].push({ctx:c.querySelector('canvas').getContext('2d'),label:c.querySelector('b'),info:c.querySelector('span')});
+ }}
+function draw(c,s,q){
+ const project=(x,y,z)=>[260+1150*(x+.47*y),290+1150*(.24*x-.43*y-.82*z)];
+ const face=(pts,col)=>{c.beginPath();for(const p of pts)c.lineTo(...project(...p));c.closePath();c.fillStyle=col;c.fill()};
+ function box(x,y,z,w,d,h,colors,angle=0){
+  const pt=(u,v,t)=>[x+u*Math.cos(angle)-v*Math.sin(angle),y+v*Math.cos(angle)+u*Math.sin(angle),z+t];
+  const a=pt(-w,-d,0),b=pt(w,-d,0),f=pt(w,d,0),g=pt(-w,d,0),top=p=>[p[0],p[1],p[2]+h];
+  face([a,b,top(b),top(a)],colors[0]);face([b,f,top(f),top(b)],colors[1]);face([top(a),top(b),top(f),top(g)],colors[2]);
+ }
+ c.fillStyle='#09111b';c.fillRect(0,0,520,340);
+ const bg=s.background.map(v=>v*255);
+ for(let i=-7;i<7;i++)for(let j=-7;j<7;j++){const k=((i+j)%2?.62:.76);face([[i*.05,j*.05,0],[i*.05+.05,j*.05,0],[i*.05+.05,j*.05+.05,0],[i*.05,j*.05+.05,0]],'rgb('+bg.map(v=>Math.round(v*k)).join(',')+')')}
+ const [bx,by,bz,qw,qx,qy,qz,x,y,d,l,r]=q,z=.21+d;
+ const silver=['#92a7bc','#536d85','#e3eef8'],steel=['#536b80','#34495a','#b9cadd'];
+ const shade=k=>'rgb('+s.color.map(v=>Math.round(v*255*k)).join(',')+')';
+ face([[bx-.04,by-.03,0],[bx+.03,by-.03,0],[bx+.06,by+.03,0],[bx-.01,by+.03,0]],'#07121b88');
+ box(x-.051+l,y,z-.09,.006,.016,.06,steel);
+ box(bx,by,bz-.02,s.width/2,s.length/2,.04,[shade(.88),shade(.56),shade(1)],Math.atan2(2*(qw*qz+qx*qy),1-2*(qy*qy+qz*qz)));
+ box(x+.051-r,y,z-.09,.006,.016,.06,steel);
+ box(x,y,z-.029,.063,.024,.012,steel);box(x,y,z-.018,.072,.028,.036,silver);
+ box(x,y,z+.018,.022,.022,.05,['#269f9d','#146675','#58d8c9']);box(x,y,z+.068,.015,.015,.3,silver);
+}
+
+const st={};for(const k of MODELS)st[k]={metrics:[],evals:[],seen:0,pending:null,cur:null,error:null};
+let frame=0,hold=0,run=null,iters=0,running=false;
+const avg=(a,key,w)=>{const s=a.slice(-w);return s.reduce((t,r)=>t+r[key],0)/Math.max(1,s.length)};
+function showFrame(){
+ for(const k of MODELS){const cur=st[k].cur;if(!cur)continue;
+  cur.grid.forEach((g,i)=>{
+   const c=cards[k][i];draw(c.ctx,g.scene,g.poses[frame]);
+   const phase=!g.goal?'Idle':frame<14?'Approach':frame<27?'Lower':frame<34?'Close':frame<36?'Grip':frame<49?'Lift':'Hold';
+   if(frame===64){c.label.textContent=!g.goal?'Idle −0.1':g.success?'Lifted +1':'Missed −0.5';c.label.className=!g.goal?'idle':g.success?'good':'bad'}
+   else{c.label.textContent=phase;c.label.className=''}
+   c.info.textContent=g.goal?g.error_mm.toFixed(0)+' mm off':'no grasp';
+  });}
+}
+function takePending(){
+ for(const k of MODELS){const s=st[k];s.cur=s.pending;s.pending=null;
+  const rgb=s.cur.rgb,h=s.cur.heat;
+  const cam=$('cam_'+k).getContext('2d'),im=cam.createImageData(80,80);
+  for(let i=0;i<6400;i++)im.data.set([rgb[3*i],rgb[3*i+1],rgb[3*i+2],255],i*4);cam.putImageData(im,0,0);
+  const ht=$('heat_'+k).getContext('2d'),hi=ht.createImageData(80,80);
+  for(let i=0;i<6400;i++)hi.data.set([255,214,64,Math.pow(h[i]/255,1.5)*220],i*4);ht.putImageData(hi,0,0);}
+ frame=0;hold=0;
+}
+let last=0;
+function tick(now){
+ if(now-last>=40){
+  last=now;
+  const ready=MODELS.every(k=>st[k].pending),has=MODELS.every(k=>st[k].cur);
+  if(has&&frame<64){frame=Math.min(64,frame+(running&&+$('pace').value===0&&ready?2:1));showFrame()}
+  else if(ready&&(!has||++hold>8))takePending();
+ }
+ requestAnimationFrame(tick);
+}
+function updatePanel(){
+ for(const k of MODELS){const m=st[k].metrics;if(!m.length)continue;
+  $('it_'+k).textContent=m.length+' / '+iters;$('prog_'+k).style.width=100*m.length/iters+'%';
+  $('lift_'+k).textContent=(100*avg(m,'lift_rate',10)).toFixed(0)+'%';
+  $('idle_'+k).textContent=(100*avg(m,'idle_rate',10)).toFixed(1)+'%';
+  const e=m.slice(-10).map(r=>r.mean_error_mm).filter(v=>v!=null);
+  $('err_'+k).textContent=e.length?(e.reduce((a,b)=>a+b)/e.length).toFixed(0)+' mm':'—';}
+ chart();
+}
+function chart(){
+ const c=$('chart').getContext('2d');c.clearRect(0,0,1200,280);
+ const n=Math.max(iters,2),X=i=>50+i/(n-1)*1130,Y=v=>240-v*215;
+ c.font='13px system-ui';c.fillStyle='#a3b4c7';c.strokeStyle='#263445';c.lineWidth=1;
+ for(const v of [0,.25,.5,.75,1]){c.fillText(v,12,Y(v)+4);c.beginPath();c.moveTo(48,Y(v));c.lineTo(1190,Y(v));c.stroke()}
+ c.fillText('training iteration',560,272);
+ for(const [k,col] of [['fixed','#91baff'],['random','#50e4b5']]){
+  const m=st[k].metrics;
+  const sm=key=>m.map((_,i)=>{const s=m.slice(Math.max(0,i-7),i+1);return s.reduce((t,r)=>t+r[key],0)/s.length});
+  c.strokeStyle=col;c.lineWidth=3;c.setLineDash([]);c.beginPath();sm('lift_rate').forEach((v,i)=>c.lineTo(X(i),Y(v)));c.stroke();
+  c.lineWidth=2;c.setLineDash([6,5]);c.beginPath();sm('idle_rate').forEach((v,i)=>c.lineTo(X(i),Y(v)));c.stroke();c.setLineDash([]);
+ }
+}
+const CONDS=[['fixed','Original look (fixed colours)'],['random','Random colours & backgrounds'],['target','Random colours + mass/friction'],['stress','Camera error (up to 32 mm)']];
+function updateEvals(){
+ const f=st.fixed.evals.at(-1),r=st.random.evals.at(-1);
+ if(!f||!r){return}
+ const it=Math.min(f.it,r.it),fe=st.fixed.evals.find(e=>e.it===it),re=st.random.evals.find(e=>e.it===it);
+ $('evit').textContent='· after '+it+' training iterations';
+ const cell=(e,d,other)=>{const x=e[d],o=other[d];const cls=x.lifts>o.lifts?'good':x.lifts<o.lifts?'bad':'';return '<td class="'+cls+'"><b>'+x.lifts+'</b> / '+x.n+(x.idle?' <small>('+x.idle+' idle)</small>':'')+'</td>'};
+ $('evals').innerHTML=CONDS.map(([d,t])=>'<tr><td>'+t+'</td>'+cell(fe,d,re)+cell(re,d,fe)+'</tr>').join('');
+}
+async function poll(){
+ try{
+  const q=MODELS.map(k=>'s_'+k+'='+st[k].metrics.length+'&n_'+k+'='+st[k].seen).join('&');
+  const s=await (await fetch('/train/state?'+q)).json();
+  if(s.run&&s.run!==run){run=s.run;for(const k of MODELS)Object.assign(st[k],{metrics:[],evals:[],seen:0,pending:null,cur:null});frame=64}
+  if(s.run){
+   iters=s.iters;running=s.running;
+   for(const k of MODELS){const m=s.models[k],x=st[k];
+    if(m.metrics.length)x.metrics=x.metrics.concat(m.metrics);
+    x.evals=m.evals;x.error=m.error;
+    if(m.latest){x.pending=m.latest;x.seen=m.latest.metrics.it}}
+   updatePanel();updateEvals();
+   const n=Math.min(...MODELS.map(k=>st[k].metrics.length)),err=MODELS.map(k=>st[k].error).find(Boolean);
+   $('stop').disabled=!s.running;$('start').disabled=s.running;
+   $('test').hidden=!(st.fixed.evals.length&&st.random.evals.length);
+   $('test').href='/test#run='+s.run+'_random';
+   $('status').textContent=err?'Error: '+err:s.running?'Training both models… '+n+' / '+iters:n?(n<iters?'Stopped':'Finished')+' — both policies saved. Compare them in the test environment (runs '+s.run+'_fixed and '+s.run+'_random).':'';
+  }
+ }catch(e){$('status').textContent='Server not reachable'}
+ setTimeout(poll,350);
+}
+$('start').onclick=async()=>{
+ try{await post('/train/start',{iters:+$('iters').value,pace:+$('pace').value});$('status').textContent='Starting workers…'}
+ catch(e){$('status').textContent='Error: '+e.message}
+};
+$('stop').onclick=()=>post('/train/stop');
+$('pace').onchange=()=>post('/train/pace',{pace:+$('pace').value});
+requestAnimationFrame(tick);poll();
+</script>
+</html>

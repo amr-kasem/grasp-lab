@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Grasp Lab · Test environment</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f17;color:#edf4fa;font:14px/1.45 system-ui,sans-serif;--a:#91baff;--b:#50e4b5;--line:#263445;--sub:#a3b4c7;--bad:#ff9e91}
+main{max-width:1400px;margin:auto;padding:24px 3%}
+h1{margin:0;font-size:26px;letter-spacing:-1px}h2{margin:0 0 10px;font-size:15px}
+p,small,label{color:var(--sub)}p{margin:4px 0}
+select,input[type=number],button{background:#182534;color:inherit;border:1px solid #36485b;padding:8px 12px;border-radius:8px;font:inherit}
+button{cursor:pointer}button:hover{filter:brightness(1.15)}button.go{background:var(--b);color:#06231d;font-weight:700;border:0}
+input[type=range]{accent-color:var(--b);width:100%}
+input[type=color]{width:42px;height:28px;border:0;background:none;padding:0}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 300px;gap:16px;align-items:start}
+.card{background:#111c29;border:1px solid var(--line);border-radius:12px;padding:14px}
+.wrap{position:relative;line-height:0}
+.wrap canvas{width:100%;display:block;image-rendering:pixelated;border-radius:8px}
+.wrap canvas+canvas{position:absolute;inset:0}
+#view{width:100%;display:block;border-radius:8px;background:#09111b}
+#verdict{font-size:22px;font-weight:700;margin:2px 0 8px}
+.good{color:var(--b)}.bad{color:var(--bad)}
+.kv{display:flex;justify-content:space-between;padding:5px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.kv b{color:#fff}
+.row{display:grid;grid-template-columns:96px 1fr 58px;gap:8px;align-items:center;margin:6px 0}
+.row output{text-align:right;color:#fff;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;text-align:right;margin-top:8px}
+td,th{padding:8px 4px;border-top:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+#chart{width:100%;display:block}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+@media(max-width:1100px){.grid,.two{grid-template-columns:1fr}}
+</style>
+<main>
+<h1>Grasp Lab · Test environment</h1><p><a href="/" style="color:#91baff">← Live training farm</a></p>
+<p>Load a policy trained only from lift/no-lift rewards. Build any scene and watch what it decides and what the physics does. Nothing here is replayed from training.</p>
+<div class="bar">
+ <label>Run <select id="run"></select></label>
+ <label>Checkpoint <select id="ckpt"></select></label>
+ <label>Policy <select id="mode"><option value="greedy">Greedy (best pixel)</option><option value="sample">Sampled (explores)</option></select></label>
+ <label>Scene <select id="domain"><option value="fixed">fixed · training look</option><option value="random">random colours</option><option value="target">random colours + physics</option><option value="stress">stress · camera error</option></select></label>
+ <button class="go" id="newscene">🎲 New random scene</button>
+ <button id="rerun">↻ Run again</button>
+ <span id="status" class="good"></span>
+</div>
+<div class="grid">
+ <div class="card"><h2>What the robot sees <small>(click to move the box)</small></h2>
+  <div class="wrap" id="wrap"><canvas id="cam" width="80" height="80"></canvas><canvas id="heat" width="80" height="80"></canvas><canvas id="mark" width="400" height="400"></canvas></div>
+  <div class="bar" style="margin:10px 0 0"><label><input type="checkbox" id="showheat" checked> policy heat-map</label><label><input type="checkbox" id="showheight"> show height channel</label></div>
+  <p>Bright yellow = pixels the policy considers likely grasps. The ring is the pixel it chose; the dashed cross is the true box centre.</p>
+ </div>
+ <div class="card"><h2>Physics</h2><canvas id="view" width="520" height="400"></canvas>
+  <div class="bar" style="margin:10px 0 0"><button id="replay">▶ Replay</button><input type="range" id="scrub" min="0" max="64" value="0"></div>
+  <div id="phase" class="sub" style="color:var(--sub)"></div>
+ </div>
+ <div class="card">
+  <div id="verdict">—</div>
+  <div class="kv"><span>Decision</span><b id="dec">—</b></div>
+  <div class="kv"><span>Grasp error</span><b id="err">—</b></div>
+  <div class="kv"><span>Confidence in pixel</span><b id="conf">—</b></div>
+  <div class="kv"><span>Abstain probability</span><b id="pab">—</b></div>
+  <div class="kv"><span>Box height reached</span><b id="lift">—</b></div>
+  <h2 style="margin-top:16px">Edit the scene</h2>
+  <div id="sliders"></div>
+  <div class="row"><span>Box colour</span><input type="color" id="color"><span></span></div>
+  <div class="row"><span>Table colour</span><input type="color" id="bg"><span></span></div>
+ </div>
+</div>
+<div class="two">
+ <div class="card"><h2>Learning curve of this run</h2><canvas id="chart" width="640" height="300"></canvas>
+  <p><span style="color:#91baff">■</span> lifts per training batch · <span style="color:#ffb290">■</span> abstain rate · <span style="color:#50e4b5">●</span> held-out greedy lifts (random scenes) · line = selected checkpoint</p></div>
+ <div class="card"><h2>Benchmark this checkpoint</h2><p>100 unseen scenes per condition (seeds 20000+), same policy mode as above.</p>
+  <button id="bench">Run benchmark</button>
+  <table><thead><tr><th>Condition</th><th>Lifted</th><th>Idle</th><th>Missed</th></tr></thead><tbody id="results"></tbody></table></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let runs={},spec=null,res=null,frame=0,playing=false,timer=null,log=null,token=0;
+const S=80,P=.004;
+const post=async(url,body)=>{const r=await fetch(url,{method:'POST',body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j};
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const hex=c=>'#'+c.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');
+const unhex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+const ckptIt=n=>n==='final'?null:parseInt(n.slice(3,8));
+
+const defs=[['width','Width mm',33,59,1,1000],['length','Length mm',33,59,1,1000],['mass','Mass g',45,155,1,1000],['friction','Friction μ',.35,1.05,.01,1],['noise','Camera noise',.001,.011,.001,1],['sx','Camera shift X mm',-32,32,1,1000],['sy','Camera shift Y mm',-32,32,1,1000]];
+for(const [k,label,lo,hi,st,mul] of defs){
+ const r=document.createElement('div');r.className='row';
+ r.innerHTML='<span>'+label+'</span><input type="range" id="s_'+k+'" min="'+lo+'" max="'+hi+'" step="'+st+'"><output id="o_'+k+'"></output>';
+ $('sliders').append(r);
+ $('s_'+k).oninput=()=>{const v=+$('s_'+k).value/(k==='sx'||k==='sy'?1000:mul===1000?1000:1);setField(k,v);$('o_'+k).textContent=$('s_'+k).value;queue()};
+}
+function setField(k,v){if(k==='sx')spec.shift[0]=v;else if(k==='sy')spec.shift[1]=v;else spec[k]=v}
+function syncControls(){
+ const val={width:spec.width*1000,length:spec.length*1000,mass:spec.mass*1000,friction:spec.friction,noise:spec.noise,sx:spec.shift[0]*1000,sy:spec.shift[1]*1000};
+ for(const k in val){$('s_'+k).value=val[k];$('o_'+k).textContent=(+$('s_'+k).value).toFixed(k==='friction'||k==='noise'?3:0)}
+ $('color').value=hex(spec.color);$('bg').value=hex(spec.background);
+}
+$('color').oninput=()=>{spec.color=unhex($('color').value);queue()};
+$('bg').oninput=()=>{spec.background=unhex($('bg').value);queue()};
+let debounce;function queue(){clearTimeout(debounce);debounce=setTimeout(()=>go(spec),220)}
+
+async function go(sp){
+ const id=++token;$('status').textContent='running physics…';
+ try{
+  const out=await post('/test',{run:$('run').value,ckpt:$('ckpt').value,mode:$('mode').value,scene:sp});
+  if(id!==token)return;
+  res=out;spec=out.scene;syncControls();render();play();
+  $('status').textContent='';
+ }catch(e){$('status').textContent='Error: '+e.message}
+}
+function randomScene(){go({domain:$('domain').value,seed:Math.floor(30000+Math.random()*1e6)})}
+$('newscene').onclick=randomScene;
+$('rerun').onclick=()=>go(spec);
+$('mode').onchange=()=>spec&&go(spec);
+$('ckpt').onchange=()=>{drawChart();spec&&go(spec)};
+
+// camera + heat map
+function render(){
+ const r=res,rgb=unb64(r.rgb),h=unb64(r.height),heat=unb64(r.heat);
+ const cam=$('cam').getContext('2d'),im=cam.createImageData(S,S);
+ for(let i=0;i<S*S;i++){
+  if($('showheight').checked){im.data.set([h[i],h[i],h[i],255],i*4)}else im.data.set([rgb[3*i],rgb[3*i+1],rgb[3*i+2],255],i*4)}
+ cam.putImageData(im,0,0);
+ const ht=$('heat').getContext('2d'),hi=ht.createImageData(S,S);
+ for(let i=0;i<S*S;i++){const a=$('showheat').checked?Math.pow(heat[i]/255,1.5)*210:0;hi.data.set([255,214,64,a],i*4)}
+ ht.putImageData(hi,0,0);
+ const m=$('mark').getContext('2d');m.clearRect(0,0,400,400);
+ const cx=(r.scene.x+.5*(S-1)*P)/P*5+2.5,cy=(.5*(S-1)*P-r.scene.y)/P*5+2.5;
+ m.strokeStyle='#fff';m.setLineDash([5,4]);m.lineWidth=2;m.beginPath();m.moveTo(cx-10,cy);m.lineTo(cx+10,cy);m.moveTo(cx,cy-10);m.lineTo(cx,cy+10);m.stroke();m.setLineDash([]);
+ if(r.pixel){m.strokeStyle='#ff4d6d';m.lineWidth=3;m.beginPath();m.arc(r.pixel[1]*5+2.5,r.pixel[0]*5+2.5,9,0,7);m.stroke()}
+ const idle=!r.goal;
+ $('verdict').textContent=idle?'Idle · skipped':r.success?'Lifted ✔':'Missed ✘';
+ $('verdict').className=idle?'':r.success?'good':'bad';
+ $('dec').textContent=idle?'abstain':'grasp @ ('+(r.goal[0]*1000).toFixed(0)+', '+(r.goal[1]*1000).toFixed(0)+') mm';
+ $('err').textContent=idle?'—':r.error_mm.toFixed(1)+' mm';
+ $('conf').textContent=idle?'—':(r.p_chosen*100).toFixed(2)+'% of probability mass';
+ $('pab').textContent=(r.p_abstain*100).toFixed(1)+'%';
+ $('lift').textContent=idle?'—':r.min_lift_mm.toFixed(0)+' mm (need ≥ 75)';
+}
+$('showheat').onchange=$('showheight').onchange=()=>res&&render();
+$('wrap').onclick=e=>{
+ if(!spec)return;const b=$('wrap').getBoundingClientRect();
+ const c=Math.floor((e.clientX-b.left)/b.width*S),r=Math.floor((e.clientY-b.top)/b.height*S);
+ spec.x=(c-(S-1)/2)*P;spec.y=((S-1)/2-r)*P;go(spec);
+};
+
+// physics view (same projection as the training farm)
+function draw(q){
+ const c=$('view').getContext('2d'),s=res.scene;
+ const project=(x,y,z)=>[260+1150*(x+.47*y),300+1150*(.24*x-.43*y-.82*z)];
+ const face=(pts,col)=>{c.beginPath();for(const p of pts)c.lineTo(...project(...p));c.closePath();c.fillStyle=col;c.fill()};
+ function box(x,y,z,w,d,h,colors,angle=0){
+  const pt=(u,v,t)=>[x+u*Math.cos(angle)-v*Math.sin(angle),y+v*Math.cos(angle)+u*Math.sin(angle),z+t];
+  const a=pt(-w,-d,0),b=pt(w,-d,0),f=pt(w,d,0),g=pt(-w,d,0),top=p=>[p[0],p[1],p[2]+h];
+  face([a,b,top(b),top(a)],colors[0]);face([b,f,top(f),top(b)],colors[1]);face([top(a),top(b),top(f),top(g)],colors[2]);
+ }
+ c.fillStyle='#09111b';c.fillRect(0,0,520,400);
+ const bg=s.background.map(v=>Math.round(v*255));
+ for(let i=-7;i<7;i++)for(let j=-7;j<7;j++){const k=(i+j)%2?.8:.95;face([[i*.05,j*.05,0],[i*.05+.05,j*.05,0],[i*.05+.05,j*.05+.05,0],[i*.05,j*.05+.05,0]],'rgb('+bg.map(v=>Math.round(v*k*.8)).join(',')+')')}
+ const [bx,by,bz,qw,qx,qy,qz,x,y,d,l,r]=q,z=.21+d;
+ const silver=['#92a7bc','#536d85','#e3eef8'],steel=['#536b80','#34495a','#b9cadd'];
+ const shade=k=>'rgb('+s.color.map(v=>Math.round(v*255*k)).join(',')+')';
+ face([[bx-.04,by-.03,0],[bx+.03,by-.03,0],[bx+.06,by+.03,0],[bx-.01,by+.03,0]],'#07121b88');
+ box(x-.051+l,y,z-.09,.006,.016,.06,steel);
+ box(bx,by,bz-.02,s.width/2,s.length/2,.04,[shade(.88),shade(.56),shade(1)],Math.atan2(2*(qw*qz+qx*qy),1-2*(qy*qy+qz*qz)));
+ box(x+.051-r,y,z-.09,.006,.016,.06,steel);
+ box(x,y,z-.029,.063,.024,.012,steel);box(x,y,z-.018,.072,.028,.036,silver);
+ box(x,y,z+.018,.022,.022,.05,['#269f9d','#146675','#58d8c9']);box(x,y,z+.068,.015,.015,.3,silver);
+}
+function show(){
+ if(!res)return;draw(res.poses[frame]);$('scrub').value=frame;
+ $('phase').textContent=!res.goal?'No motion: the policy abstained.':frame<14?'Approach':frame<27?'Lower':frame<34?'Close jaws':frame<36?'Grip':frame<49?'Lift':'Hold';
+}
+function play(){clearInterval(timer);frame=0;playing=true;show();timer=setInterval(()=>{if(frame<64){frame++;show()}else{clearInterval(timer);playing=false}},50)}
+$('replay').onclick=play;
+$('scrub').oninput=()=>{clearInterval(timer);frame=+$('scrub').value;show()};
+
+// learning curve
+const avg=(a,k,w=10)=>a.map((_,i)=>{const s=a.slice(Math.max(0,i-w+1),i+1);return s.reduce((t,r)=>t+r[k],0)/s.length});
+function drawChart(){
+ const c=$('chart').getContext('2d');c.clearRect(0,0,640,300);if(!log)return;
+ const n=log.train.length,X=i=>50+i/(n-1)*570,Y=v=>260-v*240;
+ c.font='13px system-ui';c.fillStyle='#a3b4c7';c.strokeStyle='#263445';c.lineWidth=1;
+ for(const v of [0,.25,.5,.75,1]){c.fillText(v,12,Y(v)+4);c.beginPath();c.moveTo(48,Y(v));c.lineTo(625,Y(v));c.stroke()}
+ c.fillText('training iteration',270,290);
+ for(const [k,col] of [['lift_rate','#91baff'],['idle_rate','#ffb290']]){
+  c.strokeStyle=col;c.lineWidth=3;c.beginPath();avg(log.train,k).forEach((v,i)=>c.lineTo(X(i),Y(v)));c.stroke()}
+ c.fillStyle='#50e4b5';for(const e of log.evals){c.beginPath();c.arc(X(e.it-1),Y(e.random.lifts/e.random.n),4,0,7);c.fill()}
+ const it=ckptIt($('ckpt').value)??log.train.length;
+ c.strokeStyle='#fff';c.lineWidth=1;c.setLineDash([4,4]);c.beginPath();c.moveTo(X(it-1),20);c.lineTo(X(it-1),260);c.stroke();c.setLineDash([]);
+}
+async function loadLog(){log=await (await fetch('/log?run='+$('run').value)).json();drawChart()}
+
+$('bench').onclick=async()=>{
+ $('bench').disabled=true;$('results').replaceChildren();
+ try{for(const [d,t] of [['fixed','Training look'],['random','Random colours'],['target','Colours + physics'],['stress','Camera error']]){
+  $('status').textContent='benchmark: '+t+'…';
+  const r=await post('/bench',{run:$('run').value,ckpt:$('ckpt').value,mode:$('mode').value,domain:d,n:100});
+  $('results').insertRow().innerHTML='<td>'+t+'</td><td class="good">'+r.lifts+'</td><td>'+r.idle+'</td><td class="bad">'+r.missed+'</td>';
+ }}catch(e){$('status').textContent='Error: '+e.message;$('bench').disabled=false;return}
+ $('status').textContent='';$('bench').disabled=false;
+};
+
+function fillCkpts(){
+ const c=runs[$('run').value].ckpts;
+ $('ckpt').innerHTML='<option value="final">latest (final)</option>'+c.map(n=>'<option value="'+n+'">iteration '+ckptIt(n)+'</option>').join('');
+}
+$('run').onchange=async()=>{fillCkpts();await loadLog();spec&&go(spec)};
+(async()=>{
+ runs=await (await fetch('/runs')).json();
+ const names=Object.keys(runs);
+ if(!names.length){$('status').textContent='No trained runs found in results/. Run: python -m grasp_lab.rl';return}
+ $('run').innerHTML=names.map(n=>'<option>'+n+'</option>').join('');
+ const want=new URLSearchParams(location.hash.slice(1)).get('run');if(want&&names.includes(want))$('run').value=want;
+ fillCkpts();await loadLog();randomScene();
+})();
+</script>
+</html>

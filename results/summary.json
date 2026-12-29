@@ -1,0 +1,63 @@
+{
+  "python": "3.12.16",
+  "mujoco": "4.2.0",
+  "numpy": "2.3.5",
+  "train_count": 400,
+  "start": 10000,
+  "results": {
+    "fixed_fixed": {
+      "trials": 100,
+      "lifts": 100,
+      "rejected": 0,
+      "failed_lifts": 0
+    },
+    "fixed_random": {
+      "trials": 100,
+      "lifts": 100,
+      "rejected": 0,
+      "failed_lifts": 0
+    },
+    "fixed_depth": {
+      "trials": 100,
+      "lifts": 100,
+      "rejected": 0,
+      "failed_lifts": 0
+    },
+    "target_fixed": {
+      "trials": 100,
+      "lifts": 32,
+      "rejected": 65,
+      "failed_lifts": 3
+    },
+    "target_random": {
+      "trials": 100,
+      "lifts": 100,
+      "rejected": 0,
+      "failed_lifts": 0
+    },
+    "target_depth": {
+      "trials": 100,
+      "lifts": 100,
+      "rejected": 0,
+      "failed_lifts": 0
+    },
+    "stress_fixed": {
+      "trials": 100,
+      "lifts": 20,
+      "rejected": 65,
+      "failed_lifts": 15
+    },
+    "stress_random": {
+      "trials": 100,
+      "lifts": 63,
+      "rejected": 0,
+      "failed_lifts": 37
+    },
+    "stress_depth": {
+      "trials": 100,
+      "lifts": 59,
+      "rejected": 0,
+      "failed_lifts": 41
+    }
+  }
+}

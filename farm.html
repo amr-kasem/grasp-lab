@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Grasp Lab · Training farm</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f17;color:#edf4fa;font:14px/1.45 system-ui,sans-serif;--a:#91baff;--b:#50e4b5;--line:#263445;--sub:#a3b4c7}
+main{max-width:1480px;margin:auto;padding:24px 3%}
+header,.row,.controls,.title,.stats{display:flex;align-items:center;gap:12px}
+header,.title,.stats{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px}h2{font-size:16px}
+small,p,output{color:var(--sub)}
+header{flex-wrap:wrap}
+button,select{background:#182534;color:inherit;border:1px solid #36485b;padding:9px 14px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover{filter:brightness(1.15)}
+button:disabled{opacity:.5;cursor:default}
+#play{background:var(--b);color:#06231d;font-weight:700;min-width:132px}
+.controls{margin:18px 0;flex-wrap:wrap}
+input{accent-color:var(--b);flex:1;min-width:100px}
+#status{font-size:13px;color:var(--b)}
+.layout{display:grid;grid-template-columns:1fr 290px;gap:18px;align-items:start}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.card,aside,section{background:#111c29;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.title,.stats{padding:9px 12px;font-size:12px;gap:5px}
+.title b{color:var(--accent)}
+.fixed{--accent:var(--a)}.random{--accent:var(--b)}
+canvas{width:100%;display:block}
+.stats{flex-wrap:wrap;color:var(--sub);font-variant-numeric:tabular-nums}
+.stats b{color:#fff}
+.history{display:flex;justify-content:space-between;gap:6px;padding:7px 12px;border-top:1px solid var(--line);color:var(--sub);font-size:12px;font-variant-numeric:tabular-nums}
+.history span:first-child{color:#ffb290}
+.good{color:var(--b)}.bad{color:#ff9e91}
+aside,section{padding:18px}
+aside h2{margin-bottom:12px}
+.metric{padding:12px 0;border-bottom:1px solid var(--line)}
+.metric b{color:var(--accent)}
+.metric .row{justify-content:space-between;margin-top:6px;font-variant-numeric:tabular-nums}
+#chart{margin:12px 0}
+aside p{margin-top:16px;font-size:13px}
+section{margin-top:20px}
+table{width:100%;border-collapse:collapse;text-align:right;margin-top:12px}
+td,th{padding:10px 4px;border-top:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}
+#final{border-color:#39826f}
+[hidden]{display:none}
+@media(max-width:1100px){.layout{grid-template-columns:1fr}.grid{grid-template-columns:repeat(4,1fr)}aside{display:grid;grid-template-columns:1fr 1fr;gap:16px}}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}aside{display:block}.controls{gap:8px}.title,.stats{padding:8px;flex-wrap:wrap}input{order:5;flex-basis:100%}button,select{padding:8px}h1{font-size:23px}table{font-size:12px}}
+</style>
+<main>
+<header><div><h1>Grasp Lab · Training farm</h1><p>12 grippers · 6 paired scenes · 400 images per model · Neural network 5 → 24 → 12 → 1</p></div><span id="status" role="status">Ready to train</span></header>
+<div class="controls">
+<button id="play">▶ Start training</button><button id="step">Next epoch</button>
+<button id="reset">Restart</button>
+<select id="speed" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<input id="cycle" type="range" aria-label="Training epoch" min="0" max="48" value="0" disabled>
+<output id="counter">Epoch 0 / 48</output>
+</div>
+<div class="layout">
+<div class="grid" id="grid"></div>
+<aside>
+<div><h2>Training progress</h2>
+<div class="metric fixed"><b>Fixed training</b><div class="row"><span>Training rewards</span><strong id="fixedRewards">—</strong></div><div class="row"><span>Pixel loss</span><strong id="fixedLoss">—</strong></div><div class="row"><span>Test lifts</span><strong id="fixedWins">—</strong></div></div>
+<div class="metric random"><b>Randomized training</b><div class="row"><span>Training rewards</span><strong id="randomRewards">—</strong></div><div class="row"><span>Pixel loss</span><strong id="randomLoss">—</strong></div><div class="row"><span>Test lifts</span><strong id="randomWins">—</strong></div></div></div>
+<div><canvas id="chart" width="500" height="310" aria-label="Pixel loss by cycle"></canvas>
+<p>Each epoch uses 16 pixel batches and 4 sampled grasps per model. The training rewards below update the network. The six displayed scenes are held out for evaluation.</p>
+<p><span class="good">+1 bonus</span> for holding the box at least 75 mm up for the final 0.5 s.<br><span class="bad">−1 penalty</span> for a failed lift.<br><span class="bad">−0.5 penalty</span> for skipping a grasp.</p><p>Each card counts outcomes through the last completed epoch. Idle grippers rejected the target. The model needs 18–420 pixels above 70% confidence to move.</p></div>
+</aside></div>
+<section id="final" hidden><h2>Final benchmark · lifts per 100 scenes</h2><p id="progress"></p>
+<table><thead><tr><th>Condition</th><th>Fixed</th><th>Randomized</th><th>Depth rule</th></tr></thead><tbody id="results"></tbody></table></section>
+</main>
+<script>
+const scenes=SCENE_DATA;
+const el=id=>document.getElementById(id);
+const names=['fixed','random'];
+const cards=[];
+for(const [index,s] of scenes.entries()){
+ for(const name of names){
+  const card=document.createElement('article');
+  card.className='card '+name;
+  card.innerHTML='<div class="title"><b>'+(name==='fixed'?'Fixed':'Randomized')+'</b><small>'+s.seed+' · '+s.domain+'</small></div><canvas width="520" height="340" aria-label="Gripper on scene '+s.seed+'"></canvas><div class="stats"><b>Ready</b><span>—</span></div>';
+  const totals=document.createElement('div');
+  totals.className='history';
+  totals.hidden=true;
+  card.append(totals);
+  el('grid').append(card);
+  cards.push({s,index,name,totals,ctx:card.querySelector('canvas').getContext('2d'),label:card.querySelector('.stats b'),error:card.querySelector('.stats span')});
+ }
+}
+function draw({ctx:c,s},q){
+ const project=(x,y,z)=>[260+1150*(x+.47*y),290+1150*(.24*x-.43*y-.82*z)];
+ function face(points,color){
+  c.beginPath();
+  for(const point of points)c.lineTo(...project(...point));
+  c.closePath();c.fillStyle=color;c.fill();
+ }
+ function box(x,y,z,w,d,h,colors,angle=0){
+  const point=(u,v,t)=>[x+u*Math.cos(angle)-v*Math.sin(angle),y+v*Math.cos(angle)+u*Math.sin(angle),z+t];
+  const a=point(-w,-d,0),b=point(w,-d,0),f=point(w,d,0),g=point(-w,d,0);
+  const top=p=>[p[0],p[1],p[2]+h];
+  face([a,b,top(b),top(a)],colors[0]);
+  face([b,f,top(f),top(b)],colors[1]);
+  face([top(a),top(b),top(f),top(g)],colors[2]);
+ }
+ c.fillStyle='#09111b';c.fillRect(0,0,520,340);
+ for(let i=-7;i<7;i++)for(let j=-7;j<7;j++){
+  const x=i*.05,y=j*.05;
+  face([[x,y,0],[x+.05,y,0],[x+.05,y+.05,0],[x,y+.05,0]],(i+j)%2?'#233443':'#2b3e4d');
+ }
+ const [bx,by,bz,qw,qx,qy,qz,x,y,d,l,r]=q;
+ const z=.21+d;
+ const silver=['#92a7bc','#536d85','#e3eef8'],steel=['#536b80','#34495a','#b9cadd'];
+ const shade=k=>'rgb('+s.color.map(v=>Math.round(v*255*k)).join(',')+')';
+ face([[bx-.04,by-.03,0],[bx+.03,by-.03,0],[bx+.06,by+.03,0],[bx-.01,by+.03,0]],'#07121b88');
+ box(x-.051+l,y,z-.09,.006,.016,.06,steel);
+ box(bx,by,bz-.02,s.width/2,s.length/2,.04,[shade(.88),shade(.56),shade(1)],Math.atan2(2*(qw*qz+qx*qy),1-2*(qy*qy+qz*qz)));
+ box(x+.051-r,y,z-.09,.006,.016,.06,steel);
+ box(x,y,z-.029,.063,.024,.012,steel);
+ box(x,y,z-.018,.072,.028,.036,silver);
+ box(x,y,z+.018,.022,.022,.05,['#269f9d','#146675','#58d8c9']);
+ box(x,y,z+.068,.015,.015,.3,silver);
+}
+let history=[],key='',cycle=0,frame=0,playing=false,busy=false,epoch=0,stamp=0,done=false;
+function chart(){
+ const c=el('chart').getContext('2d');
+ c.clearRect(0,0,500,310);c.font='22px system-ui';c.fillStyle='#a3b4c7';
+ c.fillText('Pixel loss',0,25);
+ for(const loss of [0,.35,.7]){
+  const y=247-loss*265;c.fillText(loss.toFixed(2),0,y+7);
+  c.fillStyle='#304053';c.fillRect(48,y,440,2);c.fillStyle='#a3b4c7';
+ }
+ for(const n of [1,12,24,36,48])c.fillText(n,48+(n-1)*9.1,280);
+ for(const [i,name] of names.entries()){
+  c.strokeStyle=i?'#50e4b5':'#91baff';c.fillStyle=c.strokeStyle;c.lineWidth=4;c.beginPath();
+  history.slice(0,cycle).forEach((h,j)=>c.lineTo(52+j*9.1,247-h.models[name].loss*265));c.stroke();
+  if(cycle){c.beginPath();c.arc(52+(cycle-1)*9.1,247-history[cycle-1].models[name].loss*265,6,0,Math.PI*2);c.fill()}
+ }
+}
+function show(){
+ const current=history[cycle-1];
+ el('counter').textContent='Epoch '+cycle+' / 48';
+ el('cycle').value=cycle;
+ el('cycle').disabled=!history.length;
+ el('cycle').max=history.length||48;
+ for(const card of cards){
+  const {s,name,index,label,error,totals}=card;
+  const completed=Math.max(0,cycle-(frame<64?1:0));
+  totals.hidden=completed<=0;
+  if(completed>0 && totals.dataset.epoch!==String(completed)){
+   const runs=history.slice(0,completed).map(h=>h.models[name].trials[index]);
+   const idle=runs.filter(r=>!r.goal).length;
+   const lifts=runs.filter(r=>r.success).length;
+   totals.innerHTML='<span>Idle '+idle+'/'+completed+'</span><span>Lifted '+lifts+'</span><span>Missed '+(completed-idle-lifts)+'</span>';
+   totals.dataset.epoch=completed;
+  }
+  const trial=current?.models[name].trials[index];
+  draw(card,trial?trial.poses[frame]:[s.x,s.y,.02,1,0,0,0,0,0,0,0,0]);
+  label.textContent=!trial?'Ready':!trial.goal?'Idle −0.5':frame===64?(trial.success?'Lifted +1':'Missed −1'):frame<14?'Approach':frame<27?'Lower':frame<34?'Close':frame<36?'Grip':frame<49?'Lift':'Hold';
+  label.className=trial&&(!trial.goal||frame===64)?trial.success?'good':'bad':'';
+  error.textContent=trial?.goal?(1000*Math.hypot(trial.goal[0]-s.x,trial.goal[1]-s.y)).toFixed(1)+' mm error':trial?trial.count+' px '+(trial.count<18?'< 18':'> 420'):'—';
+ }
+ for(const name of names){
+  const m=current?.models[name];
+  el(name+'Rewards').innerHTML=m?m.rewards.map(r=>'<span class="'+(r>0?'good':'bad')+'">'+(r>0?'+':'')+r+'</span>').join(' · '):'—';
+  el(name+'Loss').textContent=m?m.loss.toFixed(5):'—';
+  el(name+'Wins').textContent=m&&frame===64?m.trials.filter(t=>t.success).length+' / 6':'—';
+ }
+ chart();
+}
+function controls(){
+ el('play').textContent=playing?'Ⅱ Pause':!cycle?'▶ Start training':cycle===48&&frame===64?'↻ Replay':'▶ Resume';
+ el('step').disabled=busy||cycle===48;
+ el('cycle').disabled=busy||!history.length;
+}
+async function post(url){
+ const response=await fetch(url,{method:'POST'});
+ if(!response.ok)throw Error('Training session unavailable');
+ return response.json();
+}
+async function advance(){
+ if(busy)return;
+ const id=epoch;
+ busy=true;controls();
+ try{
+  if(cycle===48){
+   playing=false;
+   if(done){el('status').textContent='Training complete';return;}
+   el('final').hidden=false;
+   el('status').textContent='Evaluating 900 grasps';
+   el('progress').textContent='Evaluating original appearance…';
+   for(const [domain,title] of [['fixed','Original appearance'],['target','Changed appearance and physics'],['stress','Camera error']]){
+    const update=await post('/step/'+key);
+    if(epoch!==id)return;
+    const result=update.results[domain];
+    el('results').insertRow().innerHTML='<td>'+title+'</td><td>'+result.fixed+'</td><td>'+result.random+'</td><td>'+result.depth+'</td>';
+    el('progress').textContent=Object.keys(update.results).length*300+' / 900 grasps evaluated';
+   }
+   done=true;el('status').textContent='Training complete';
+   el('final').scrollIntoView({behavior:'smooth',block:'nearest'});
+   return;
+  }
+  if(cycle===history.length){
+   el('status').textContent='Training epoch '+(cycle+1)+'…';
+   if(!key){
+    const session=await post('/start');
+    if(id!==epoch)return;
+    key=session.key;
+   }
+   const update=await post('/step/'+key);
+   if(id!==epoch)return;
+   history.push(update);
+  }
+  cycle++;frame=0;stamp=performance.now();
+  el('status').textContent='Testing epoch '+cycle;
+  show();
+ }catch(error){
+  if(id===epoch){playing=false;el('status').textContent='Connection interrupted. Restart training.'}
+ }finally{if(id===epoch){busy=false;controls()}}
+}
+el('play').onclick=()=>{
+ if(busy&&cycle===48)return;
+ singleStep=false;playing=!playing;
+ if(playing&&cycle===48&&frame===64){cycle=0;frame=0}
+ stamp=performance.now();
+ if(playing&&!cycle)advance();
+ if(playing&&cycle)el('status').textContent='Testing epoch '+cycle;
+ if(!playing)el('status').textContent='Paused';
+ controls();
+};
+
+el('cycle').oninput=()=>{
+ singleStep=false;playing=false;cycle=Number(el('cycle').value);frame=cycle?64:0;
+ el('status').textContent='Reviewing checkpoint';show();controls();
+};
+el('reset').onclick=()=>{
+ singleStep=false;epoch++;history=[];key='';cycle=frame=0;playing=busy=done=false;
+ el('final').hidden=true;el('results').replaceChildren();el('status').textContent='Ready to train';
+ show();controls();
+};
+function tick(now){
+ if(!busy&&cycle&&frame<64){
+  if(playing||singleStep){
+   const delay=50/Number(el('speed').value);
+   if(now-stamp>=delay){
+    frame=Math.min(64,frame+Math.floor((now-stamp)/delay));stamp=now;show();
+    if(frame===64){
+     singleStep=false;
+     if(cycle===48)advance();
+     else if(!playing)el('status').textContent='Epoch complete';
+    }
+   }
+  }
+ }else if(playing&&!busy&&frame===64&&now-stamp>350)advance();
+ requestAnimationFrame(tick);
+}
+let singleStep=false;
+el('step').onclick=()=>{playing=false;singleStep=true;advance()};
+show();controls();requestAnimationFrame(tick);
+</script>
+</html>
